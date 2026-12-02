@@ -1,0 +1,41 @@
+"""Application configuration loaded from environment variables."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime settings for DropFlow API."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "development"
+    app_name: str = "DropFlow API"
+    app_version: str = "0.1.0"
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+
+    oracle_host: str = "oracle-xe"
+    oracle_port: int = 1521
+    oracle_service_name: str = "XEPDB1"
+
+    redis_host: str = "redis"
+    redis_port: int = 6379
+    redis_ttl_seconds: int = 300
+
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()
