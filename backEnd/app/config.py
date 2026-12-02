@@ -16,9 +16,13 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     app_name: str = "DropFlow API"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
+
+    jwt_secret_key: str = "dropflow-dev-secret-key-change-in-production-32bytes"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 60
 
     oracle_host: str = "oracle-xe"
     oracle_port: int = 1521

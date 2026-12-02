@@ -6,7 +6,15 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.adapters.persistence.sqlalchemy_models import Base, OrderRecord
-from app.domain.entities.order import Address, Order, OrderStatus, Recipient
+from app.domain.entities.order import (
+    Address,
+    DeliveryMethod,
+    DeliveryProof,
+    Order,
+    OrderStatus,
+    Recipient,
+)
+from app.domain.value_objects.otp_code import OTPCode
 from app.domain.value_objects.tenant_id import TenantId
 from app.domain.value_objects.tracking_code import TrackingCode
 
@@ -36,6 +44,15 @@ class SQLAlchemyOrderRepository:
 
     @staticmethod
     def _to_domain(record: OrderRecord) -> Order:
+        proof = None
+        if record.delivery_method and record.delivered_at:
+            proof = DeliveryProof(
+                method=DeliveryMethod(record.delivery_method),
+                courier_id=record.courier_id or "courier",
+                verified_at=_ensure_utc(record.delivered_at),
+                signature_data=record.signature_data,
+            )
+
         return Order(
             id=record.id,
             tenant_id=TenantId(record.tenant_id),
@@ -56,6 +73,9 @@ class SQLAlchemyOrderRepository:
             weight_kg=record.weight_kg,
             created_at=_ensure_utc(record.created_at),
             updated_at=_ensure_utc(record.updated_at),
+            otp_code=OTPCode(record.otp_code) if record.otp_code else None,
+            otp_expires_at=_ensure_utc(record.otp_expires_at) if record.otp_expires_at else None,
+            delivery_proof=proof,
         )
 
     def save(self, order: Order) -> Order:
@@ -77,6 +97,14 @@ class SQLAlchemyOrderRepository:
                 weight_kg=order.weight_kg,
                 created_at=order.created_at,
                 updated_at=order.updated_at,
+                otp_code=str(order.otp_code) if order.otp_code else None,
+                otp_expires_at=order.otp_expires_at,
+                delivery_method=order.delivery_proof.method.value if order.delivery_proof else None,
+                courier_id=order.delivery_proof.courier_id if order.delivery_proof else None,
+                signature_data=(
+                    order.delivery_proof.signature_data if order.delivery_proof else None
+                ),
+                delivered_at=order.delivery_proof.verified_at if order.delivery_proof else None,
             )
             session.add(record)
             session.commit()
@@ -94,6 +122,13 @@ class SQLAlchemyOrderRepository:
                 raise KeyError(f"Order {order.id} not found for tenant {order.tenant_id}")
             record.status = order.status.value
             record.updated_at = order.updated_at
+            record.otp_code = str(order.otp_code) if order.otp_code else None
+            record.otp_expires_at = order.otp_expires_at
+            if order.delivery_proof is not None:
+                record.delivery_method = order.delivery_proof.method.value
+                record.courier_id = order.delivery_proof.courier_id
+                record.signature_data = order.delivery_proof.signature_data
+                record.delivered_at = order.delivery_proof.verified_at
             session.commit()
             return self._to_domain(record)
 

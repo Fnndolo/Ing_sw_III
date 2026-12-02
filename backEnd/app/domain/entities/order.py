@@ -1,11 +1,16 @@
-"""Core shipping order domain entities and state transition invariants."""
+"""Core shipping order domain entities, delivery proofs, and state transitions."""
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import uuid4
 
-from app.domain.exceptions import InvalidStateTransitionError
+from app.domain.exceptions import (
+    InvalidDeliveryProofError,
+    InvalidStateTransitionError,
+    OTPExpiredError,
+)
+from app.domain.value_objects.otp_code import OTPCode
 from app.domain.value_objects.tenant_id import TenantId
 from app.domain.value_objects.tracking_code import TrackingCode
 
@@ -17,6 +22,13 @@ class OrderStatus(StrEnum):
     IN_TRANSIT = "IN_TRANSIT"
     DELIVERED = "DELIVERED"
     CANCELLED = "CANCELLED"
+
+
+class DeliveryMethod(StrEnum):
+    """Supported proof-of-delivery mechanisms."""
+
+    SIGNATURE = "SIGNATURE"
+    OTP = "OTP"
 
 
 _ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
@@ -71,6 +83,16 @@ class Address:
         object.__setattr__(self, "reference", self.reference.strip())
 
 
+@dataclass(frozen=True, slots=True)
+class DeliveryProof:
+    """Certified proof of package handoff (digital signature or OTP)."""
+
+    method: DeliveryMethod
+    courier_id: str
+    verified_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    signature_data: str | None = None
+
+
 @dataclass(slots=True)
 class Order:
     """Aggregate root representing a tenant-scoped delivery order."""
@@ -85,6 +107,9 @@ class Order:
     status: OrderStatus = OrderStatus.CREATED
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    otp_code: OTPCode | None = None
+    otp_expires_at: datetime | None = None
+    delivery_proof: DeliveryProof | None = None
 
     def __post_init__(self) -> None:
         desc = self.package_description.strip()
@@ -102,3 +127,53 @@ class Order:
             )
         self.status = target
         self.updated_at = datetime.now(UTC)
+
+    def issue_delivery_otp(self, ttl_minutes: int = 30) -> OTPCode:
+        """Generate a temporary 4-digit OTP for recipient handoff verification."""
+        if self.status in (OrderStatus.DELIVERED, OrderStatus.CANCELLED):
+            raise InvalidStateTransitionError(
+                f"Cannot issue OTP for order in {self.status.value} state."
+            )
+        self.otp_code = OTPCode.generate()
+        self.otp_expires_at = datetime.now(UTC) + timedelta(minutes=ttl_minutes)
+        self.updated_at = datetime.now(UTC)
+        return self.otp_code
+
+    def complete_delivery_with_signature(self, signature_data: str, courier_id: str) -> None:
+        """Validate non-empty signature payload and mark order as DELIVERED."""
+        cleaned = signature_data.strip()
+        if len(cleaned) < 20:
+            raise InvalidDeliveryProofError(
+                "Digital signature payload is empty or too short to be valid."
+            )
+        self.transition_to(OrderStatus.DELIVERED)
+        self.delivery_proof = DeliveryProof(
+            method=DeliveryMethod.SIGNATURE,
+            courier_id=courier_id.strip() or "courier",
+            signature_data=cleaned,
+        )
+
+    def complete_delivery_with_otp(
+        self,
+        candidate_otp: str,
+        courier_id: str,
+        now: datetime | None = None,
+    ) -> None:
+        """Verify 4-digit OTP code and expiration before marking order as DELIVERED."""
+        if self.otp_code is None or self.otp_expires_at is None:
+            raise InvalidDeliveryProofError(
+                "No active delivery OTP has been issued for this order."
+            )
+        check_time = now or datetime.now(UTC)
+        if check_time > self.otp_expires_at:
+            raise OTPExpiredError("Delivery OTP has expired.")
+        if not self.otp_code.matches(candidate_otp):
+            raise InvalidDeliveryProofError("Invalid delivery OTP code.")
+
+        self.transition_to(OrderStatus.DELIVERED)
+        self.delivery_proof = DeliveryProof(
+            method=DeliveryMethod.OTP,
+            courier_id=courier_id.strip() or "courier",
+        )
+        self.otp_code = None
+        self.otp_expires_at = None

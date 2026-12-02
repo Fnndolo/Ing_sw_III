@@ -15,3 +15,15 @@ class InvalidStateTransitionError(DomainError):
 
 class TenantAccessDeniedError(DomainError):
     """Raised when a cross-tenant operation is attempted."""
+
+
+class InvalidTokenError(DomainError):
+    """Raised when a JWT token is malformed, expired, or cryptographically tampered."""
+
+
+class InvalidDeliveryProofError(DomainError):
+    """Raised when delivery signature or OTP verification fails."""
+
+
+class OTPExpiredError(InvalidDeliveryProofError):
+    """Raised when a delivery OTP code has expired."""

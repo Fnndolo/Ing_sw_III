@@ -3,15 +3,22 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.adapters.api.auth_router import build_auth_router
 from app.adapters.api.health_router import build_health_router
 from app.adapters.api.orders_router import build_orders_router
 from app.adapters.api.tracking_router import build_tracking_router
 from app.adapters.cache.in_memory_cache_adapter import InMemoryCacheAdapter
 from app.adapters.cache.redis_cache_adapter import RedisCacheAdapter
+from app.adapters.observability.prometheus_metrics import attach_prometheus_metrics
 from app.adapters.persistence.in_memory_order_repository import InMemoryOrderRepository
 from app.adapters.persistence.memory_probe import StaticServiceProbe, TcpServiceProbe
 from app.adapters.qr.segno_qr_generator import SegnoQRGenerator
+from app.adapters.security.jwt_token_service import JWTTokenService
 from app.application.use_cases.check_health import CheckHealthUseCase
+from app.application.use_cases.deliver_order import (
+    DeliverOrderUseCase,
+    IssueDeliveryOTPUseCase,
+)
 from app.application.use_cases.generate_waybill import GenerateWaybillUseCase
 from app.application.use_cases.manage_orders import (
     CreateOrderUseCase,
@@ -25,6 +32,7 @@ from app.ports.output.cache_port import CachePort
 from app.ports.output.order_repository import OrderRepositoryPort
 from app.ports.output.qr_generator import QRGeneratorPort
 from app.ports.output.service_probe import ServiceProbeOutputPort
+from app.ports.output.token_service import TokenServicePort
 
 
 def create_app(
@@ -33,6 +41,7 @@ def create_app(
     order_repository: OrderRepositoryPort | None = None,
     cache: CachePort | None = None,
     qr_generator: QRGeneratorPort | None = None,
+    token_service: TokenServicePort | None = None,
 ) -> FastAPI:
     """Build and wire the FastAPI application following Hexagonal Architecture."""
     cfg = settings or get_settings()
@@ -57,6 +66,11 @@ def create_app(
         )
     )
     qr_adapter = qr_generator or SegnoQRGenerator()
+    jwt_adapter = token_service or JWTTokenService(
+        secret_key=cfg.jwt_secret_key,
+        algorithm=cfg.jwt_algorithm,
+        expire_minutes=cfg.jwt_access_token_expire_minutes,
+    )
 
     app = FastAPI(
         title=cfg.app_name,
@@ -92,6 +106,8 @@ def create_app(
         qr_generator=qr_adapter,
         public_tracking_base_url=cfg.public_tracking_base_url,
     )
+    issue_otp_uc = IssueDeliveryOTPUseCase(repository=repo)
+    deliver_order_uc = DeliverOrderUseCase(repository=repo, cache=cache_adapter)
     public_tracking_uc = GetPublicTrackingUseCase(
         repository=repo,
         cache=cache_adapter,
@@ -99,6 +115,7 @@ def create_app(
     )
 
     app.include_router(build_health_router(health_use_case))
+    app.include_router(build_auth_router(jwt_adapter))
     app.include_router(
         build_orders_router(
             create_uc=create_order_uc,
@@ -106,9 +123,13 @@ def create_app(
             get_uc=get_order_uc,
             update_status_uc=update_status_uc,
             waybill_uc=waybill_uc,
+            issue_otp_uc=issue_otp_uc,
+            deliver_uc=deliver_order_uc,
+            token_service=jwt_adapter,
         )
     )
     app.include_router(build_tracking_router(public_tracking_uc))
+    attach_prometheus_metrics(app)
 
     return app
 
