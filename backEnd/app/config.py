@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_name: str = "DropFlow API"
     app_version: str = "0.2.0"
-    api_host: str = "0.0.0.0"
+    api_host: str = "127.0.0.1"
     api_port: int = 8000
 
     jwt_secret_key: str = "dropflow-dev-secret-key-change-in-production-32bytes"
