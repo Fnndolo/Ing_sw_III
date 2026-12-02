@@ -81,9 +81,9 @@ jobs:
           bandit -r backEnd/app backEnd/scripts -ll
 
       - name: Run Snyk scan (when SNYK_TOKEN is configured)
-        if: ${{ secrets.SNYK_TOKEN != '' }}
-        uses: snyk/actions/python@master
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        if: env.SNYK_TOKEN != ''
+        uses: snyk/actions/python@master
         with:
           args: --file=backEnd/pyproject.toml
