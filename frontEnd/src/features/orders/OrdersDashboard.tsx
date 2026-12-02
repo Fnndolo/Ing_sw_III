@@ -3,6 +3,7 @@ import {
   createOrder,
   fetchOrders,
   fetchWaybill,
+  issueOrderOtp,
   updateOrderStatus,
 } from '../../services/ordersApi';
 import type { Order, OrderStatus, Waybill } from '../../types/order';
@@ -90,6 +91,17 @@ export function OrdersDashboard() {
       setActiveWaybill(waybill);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'No se pudo generar la guía QR.');
+    }
+  }
+
+  async function handleIssueOtp(orderId: string) {
+    try {
+      const issued = await issueOrderOtp(tenantId, orderId);
+      setFeedback(
+        `OTP generado para ${issued.tracking_code}: ${issued.otp_code} (entregar este código al cliente final).`,
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'No se pudo generar el código OTP.');
     }
   }
 
@@ -256,13 +268,22 @@ export function OrdersDashboard() {
                         </button>
                       )}
                       {order.status === 'IN_TRANSIT' && (
-                        <button
-                          type="button"
-                          onClick={() => void handleStatusChange(order.id, 'DELIVERED')}
-                          className="rounded-md bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/30"
-                        >
-                          Entregar
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleIssueOtp(order.id)}
+                            className="rounded-md bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-500/30"
+                          >
+                            Generar OTP
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleStatusChange(order.id, 'DELIVERED')}
+                            className="rounded-md bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/30"
+                          >
+                            Entregar
+                          </button>
+                        </>
                       )}
                     </div>
                   </td>
