@@ -4,15 +4,35 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.adapters.api.health_router import build_health_router
+from app.adapters.api.orders_router import build_orders_router
+from app.adapters.api.tracking_router import build_tracking_router
+from app.adapters.cache.in_memory_cache_adapter import InMemoryCacheAdapter
+from app.adapters.cache.redis_cache_adapter import RedisCacheAdapter
+from app.adapters.persistence.in_memory_order_repository import InMemoryOrderRepository
 from app.adapters.persistence.memory_probe import StaticServiceProbe, TcpServiceProbe
+from app.adapters.qr.segno_qr_generator import SegnoQRGenerator
 from app.application.use_cases.check_health import CheckHealthUseCase
+from app.application.use_cases.generate_waybill import GenerateWaybillUseCase
+from app.application.use_cases.manage_orders import (
+    CreateOrderUseCase,
+    GetOrderUseCase,
+    ListOrdersUseCase,
+    UpdateOrderStatusUseCase,
+)
+from app.application.use_cases.public_tracking import GetPublicTrackingUseCase
 from app.config import Settings, get_settings
+from app.ports.output.cache_port import CachePort
+from app.ports.output.order_repository import OrderRepositoryPort
+from app.ports.output.qr_generator import QRGeneratorPort
 from app.ports.output.service_probe import ServiceProbeOutputPort
 
 
 def create_app(
     settings: Settings | None = None,
     service_probe: ServiceProbeOutputPort | None = None,
+    order_repository: OrderRepositoryPort | None = None,
+    cache: CachePort | None = None,
+    qr_generator: QRGeneratorPort | None = None,
 ) -> FastAPI:
     """Build and wire the FastAPI application following Hexagonal Architecture."""
     cfg = settings or get_settings()
@@ -26,6 +46,17 @@ def create_app(
             redis_port=cfg.redis_port,
         )
     )
+    repo = order_repository or InMemoryOrderRepository()
+    cache_adapter = cache or (
+        InMemoryCacheAdapter()
+        if cfg.app_env == "test"
+        else RedisCacheAdapter(
+            host=cfg.redis_host,
+            port=cfg.redis_port,
+            db=cfg.redis_db,
+        )
+    )
+    qr_adapter = qr_generator or SegnoQRGenerator()
 
     app = FastAPI(
         title=cfg.app_name,
@@ -52,7 +83,32 @@ def create_app(
         environment=cfg.app_env,
         probe=probe,
     )
+    create_order_uc = CreateOrderUseCase(repository=repo)
+    list_orders_uc = ListOrdersUseCase(repository=repo)
+    get_order_uc = GetOrderUseCase(repository=repo)
+    update_status_uc = UpdateOrderStatusUseCase(repository=repo, cache=cache_adapter)
+    waybill_uc = GenerateWaybillUseCase(
+        repository=repo,
+        qr_generator=qr_adapter,
+        public_tracking_base_url=cfg.public_tracking_base_url,
+    )
+    public_tracking_uc = GetPublicTrackingUseCase(
+        repository=repo,
+        cache=cache_adapter,
+        ttl_seconds=cfg.redis_ttl_seconds,
+    )
+
     app.include_router(build_health_router(health_use_case))
+    app.include_router(
+        build_orders_router(
+            create_uc=create_order_uc,
+            list_uc=list_orders_uc,
+            get_uc=get_order_uc,
+            update_status_uc=update_status_uc,
+            waybill_uc=waybill_uc,
+        )
+    )
+    app.include_router(build_tracking_router(public_tracking_uc))
 
     return app
 
