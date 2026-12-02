@@ -1,0 +1,23 @@
+groups:
+  - name: dropflow-api-alerts
+    rules:
+      - alert: DropFlowHigh5xxRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(http_requests_total[5m])), 1) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate on DropFlow API"
+          description: "More than 1% of HTTP requests returned 5xx errors over the last 5 minutes."
+
+      - alert: DropFlowHighP95Latency
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 0.5
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DropFlow p95 latency exceeded 500ms SLO"
+          description: "API 95th percentile response time has remained above 500ms for 3 minutes."
