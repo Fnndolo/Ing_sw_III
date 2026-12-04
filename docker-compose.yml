@@ -1,0 +1,101 @@
+services:
+  oracle-xe:
+    image: container-registry.oracle.com/database/express:21.3.0-xe
+    container_name: dropflow-oracle-xe
+    environment:
+      ORACLE_PWD: ${ORACLE_PWD:-DropFlowLocal2026!}
+      ORACLE_CHARACTERSET: AL32UTF8
+    ports:
+      - "1521:1521"
+      - "5500:5500"
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+      - ./baseDatos/init:/opt/oracle/scripts/startup:ro
+      - ./baseDatos/migrations:/opt/oracle/migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s system/${ORACLE_PWD:-DropFlowLocal2026!}@//localhost:1521/XEPDB1 | grep -q 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 90s
+    networks:
+      - dropflow-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: dropflow-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - dropflow-net
+
+  api:
+    build:
+      context: ./backEnd
+      dockerfile: Dockerfile
+    container_name: dropflow-api
+    env_file:
+      - .env.example
+    environment:
+      APP_ENV: development
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-oracle}
+      ORACLE_HOST: oracle-xe
+      ORACLE_PORT: 1521
+      ORACLE_SERVICE_NAME: XEPDB1
+      ORACLE_USER: ${ORACLE_USER:-dropflow}
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:-DropFlowLocal2026!}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backEnd/app:/app/app
+    command: >
+      sh -c "python scripts/wait_for_db.py && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    depends_on:
+      redis:
+        condition: service_healthy
+      oracle-xe:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - dropflow-net
+
+  web:
+    build:
+      context: ./frontEnd
+      dockerfile: Dockerfile
+    container_name: dropflow-web
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontEnd:/app
+      - /app/node_modules
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - dropflow-net
+
+volumes:
+  oracle_data:
+  redis_data:
+
+networks:
+  dropflow-net:
+    driver: bridge

@@ -1,0 +1,27 @@
+# OWASP ZAP Baseline Scan Automation Plan for DropFlow API (US-12)
+env:
+  contexts:
+    - name: DropFlow-API
+      urls:
+        - http://api:8000
+      includePaths:
+        - http://api:8000/api/v1/.*
+        - http://api:8000/health
+  parameters:
+    failOnError: true
+    progressToStdout: true
+
+jobs:
+  - type: openapi
+    parameters:
+      apiUrl: http://api:8000/openapi.json
+      targetUrl: http://api:8000
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk
+      reportFile: dropflow-zap-report.html
+      reportTitle: DropFlow OWASP ZAP Baseline Report

@@ -1,0 +1,18 @@
+{
+  "name": "DropFlow — App de Reparto y Envíos",
+  "short_name": "DropFlow",
+  "description": "Plataforma SaaS multitenant de última milla con escáner QR, firma digital y OTP.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#06b6d4",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
