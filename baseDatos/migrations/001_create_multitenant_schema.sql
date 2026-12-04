@@ -35,12 +35,14 @@ CREATE TABLE dropflow.orders (
 
 -- =============================================================================
 -- Virtual Private Database (VPD / Row-Level Security) for Tenant Isolation
+-- Supports both strict tenant sessions and single-row public tracking lookup.
 -- =============================================================================
 CREATE OR REPLACE CONTEXT dropflow_ctx USING dropflow.dropflow_tenant_ctx;
 
 CREATE OR REPLACE PACKAGE dropflow.dropflow_tenant_ctx AS
     PROCEDURE set_tenant(p_tenant_id IN VARCHAR2);
-    PROCEDURE clear_tenant;
+    PROCEDURE set_public_tracking(p_tracking_code IN VARCHAR2);
+    PROCEDURE clear_context;
     FUNCTION tenant_rls_predicate(
         p_schema IN VARCHAR2,
         p_object IN VARCHAR2
@@ -51,25 +53,40 @@ END dropflow_tenant_ctx;
 CREATE OR REPLACE PACKAGE BODY dropflow.dropflow_tenant_ctx AS
     PROCEDURE set_tenant(p_tenant_id IN VARCHAR2) IS
     BEGIN
+        DBMS_SESSION.CLEAR_CONTEXT('DROPFLOW_CTX', NULL, 'PUBLIC_TRACKING_CODE');
         DBMS_SESSION.SET_CONTEXT('DROPFLOW_CTX', 'TENANT_ID', LOWER(TRIM(p_tenant_id)));
     END set_tenant;
 
-    PROCEDURE clear_tenant IS
+    PROCEDURE set_public_tracking(p_tracking_code IN VARCHAR2) IS
     BEGIN
         DBMS_SESSION.CLEAR_CONTEXT('DROPFLOW_CTX', NULL, 'TENANT_ID');
-    END clear_tenant;
+        DBMS_SESSION.SET_CONTEXT('DROPFLOW_CTX', 'PUBLIC_TRACKING_CODE', UPPER(TRIM(p_tracking_code)));
+    END set_public_tracking;
+
+    PROCEDURE clear_context IS
+    BEGIN
+        DBMS_SESSION.CLEAR_CONTEXT('DROPFLOW_CTX', NULL, 'TENANT_ID');
+        DBMS_SESSION.CLEAR_CONTEXT('DROPFLOW_CTX', NULL, 'PUBLIC_TRACKING_CODE');
+    END clear_context;
 
     FUNCTION tenant_rls_predicate(
         p_schema IN VARCHAR2,
         p_object IN VARCHAR2
     ) RETURN VARCHAR2 IS
-        v_tenant VARCHAR2(50);
+        v_tenant        VARCHAR2(50);
+        v_tracking_code VARCHAR2(20);
     BEGIN
         v_tenant := SYS_CONTEXT('DROPFLOW_CTX', 'TENANT_ID');
-        IF v_tenant IS NULL THEN
-            RETURN '1 = 0';
+        IF v_tenant IS NOT NULL THEN
+            RETURN 'tenant_id = SYS_CONTEXT(''DROPFLOW_CTX'', ''TENANT_ID'')';
         END IF;
-        RETURN 'tenant_id = SYS_CONTEXT(''DROPFLOW_CTX'', ''TENANT_ID'')';
+
+        v_tracking_code := SYS_CONTEXT('DROPFLOW_CTX', 'PUBLIC_TRACKING_CODE');
+        IF v_tracking_code IS NOT NULL THEN
+            RETURN 'tracking_code = SYS_CONTEXT(''DROPFLOW_CTX'', ''PUBLIC_TRACKING_CODE'')';
+        END IF;
+
+        RETURN '1 = 0';
     END tenant_rls_predicate;
 END dropflow_tenant_ctx;
 /

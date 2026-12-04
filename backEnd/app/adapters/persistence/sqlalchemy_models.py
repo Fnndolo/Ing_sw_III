@@ -2,12 +2,26 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Float, Index, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     """Declarative base for DropFlow relational tables."""
+
+
+class TenantRecord(Base):
+    """Relational representation of an isolated PyME tenant."""
+
+    __tablename__ = "tenants"
+
+    tenant_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    business_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    contact_email: Mapped[str] = mapped_column(String(150), nullable=False)
+    is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
 
 class OrderRecord(Base):
@@ -21,7 +35,9 @@ class OrderRecord(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    tenant_id: Mapped[str] = mapped_column(String(50), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("tenants.tenant_id"), nullable=False
+    )
     tracking_code: Mapped[str] = mapped_column(String(20), nullable=False, unique=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="CREATED")
     recipient_name: Mapped[str] = mapped_column(String(120), nullable=False)

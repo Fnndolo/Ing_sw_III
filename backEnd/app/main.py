@@ -12,6 +12,10 @@ from app.adapters.cache.redis_cache_adapter import RedisCacheAdapter
 from app.adapters.observability.prometheus_metrics import attach_prometheus_metrics
 from app.adapters.persistence.in_memory_order_repository import InMemoryOrderRepository
 from app.adapters.persistence.memory_probe import StaticServiceProbe, TcpServiceProbe
+from app.adapters.persistence.oracle_order_repository import (
+    SQLAlchemyOrderRepository,
+    build_oracle_engine,
+)
 from app.adapters.qr.segno_qr_generator import SegnoQRGenerator
 from app.adapters.security.jwt_token_service import JWTTokenService
 from app.application.use_cases.check_health import CheckHealthUseCase
@@ -35,6 +39,18 @@ from app.ports.output.service_probe import ServiceProbeOutputPort
 from app.ports.output.token_service import TokenServicePort
 
 
+def _resolve_order_repository(cfg: Settings) -> OrderRepositoryPort:
+    """Select in-memory or Oracle 21c XE SQLAlchemy repository based on settings."""
+    if cfg.storage_backend == "oracle":
+        engine = build_oracle_engine(
+            sqlalchemy_url=cfg.oracle_sqlalchemy_url,
+            pool_size=cfg.oracle_pool_size,
+            max_overflow=cfg.oracle_max_overflow,
+        )
+        return SQLAlchemyOrderRepository(engine)
+    return InMemoryOrderRepository()
+
+
 def create_app(
     settings: Settings | None = None,
     service_probe: ServiceProbeOutputPort | None = None,
@@ -55,7 +71,7 @@ def create_app(
             redis_port=cfg.redis_port,
         )
     )
-    repo = order_repository or InMemoryOrderRepository()
+    repo = order_repository or _resolve_order_repository(cfg)
     cache_adapter = cache or (
         InMemoryCacheAdapter()
         if cfg.app_env == "test"
