@@ -133,7 +133,8 @@ jobs:
                   hdrs["Content-Type"] = "application/json"
               r = urllib.request.Request(f"http://127.0.0.1:8000{path}", data=data, headers=hdrs, method=method)
               with urllib.request.urlopen(r, timeout=5) as resp:
-                  return resp.status, dict(resp.headers), json.loads(resp.read().decode())
+                  headers_lower = {k.lower(): v for k, v in resp.headers.items()}
+                  return resp.status, headers_lower, json.loads(resp.read().decode())
 
           status, _, health = req("GET", "/api/v1/health")
           assert status == 200
@@ -153,13 +154,13 @@ jobs:
           code = order["tracking_code"]
 
           _, h1, d1 = req("GET", f"/api/v1/public/track/{code}")
-          assert h1.get("X-Cache") == "MISS" and d1["status"] == "CREATED"
+          assert h1.get("x-cache") == "MISS" and d1["status"] == "CREATED", (h1, d1)
 
           _, h2, d2 = req("GET", f"/api/v1/public/track/{code}")
-          assert h2.get("X-Cache") == "HIT" and d2["status"] == "CREATED"
+          assert h2.get("x-cache") == "HIT" and d2["status"] == "CREATED", (h2, d2)
 
           req("PATCH", f"/api/v1/orders/{order['id']}/status", {"status": "IN_TRANSIT"}, headers=tenant_headers)
           _, h3, d3 = req("GET", f"/api/v1/public/track/{code}")
-          assert h3.get("X-Cache") == "MISS" and d3["status"] == "IN_TRANSIT"
+          assert h3.get("x-cache") == "MISS" and d3["status"] == "IN_TRANSIT", (h3, d3)
           print("Live Docker API + Redis Cache-Aside integration PASSED!")
           PY
