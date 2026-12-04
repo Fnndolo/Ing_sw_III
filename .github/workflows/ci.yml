@@ -87,3 +87,79 @@ jobs:
         uses: snyk/actions/python@master
         with:
           args: --file=backEnd/pyproject.toml
+
+  docker-and-redis-integration:
+    name: Docker Build & Live Redis Cache Integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose manifests
+        env:
+          ORACLE_PWD: ci-placeholder-pwd
+          ORACLE_PASSWORD: ci-placeholder-pwd
+          JWT_SECRET_KEY: ci-placeholder-jwt-secret-32-bytes
+          GRAFANA_ADMIN_PASSWORD: ci-placeholder-grafana
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.prod.yml config -q
+
+      - name: Build Backend Docker image (with oracledb Thin driver)
+        run: docker build -t dropflow-api:ci ./backEnd
+
+      - name: Build Frontend Docker image
+        run: docker build -t dropflow-web:ci ./frontEnd
+
+      - name: Run live API + Redis Cache-Aside container integration test
+        run: |
+          docker network create dropflow-ci-net
+          docker run -d --name ci-redis --network dropflow-ci-net redis:7-alpine
+          docker run -d --name ci-api --network dropflow-ci-net -p 8000:8000 \
+            -e APP_ENV=development \
+            -e STORAGE_BACKEND=memory \
+            -e UVICORN_WORKERS=1 \
+            -e REDIS_HOST=ci-redis \
+            -e REDIS_PORT=6379 \
+            dropflow-api:ci
+          sleep 4
+          python3 - <<'PY'
+          import json, urllib.request
+
+          def req(method, path, body=None, headers=None):
+              hdrs = headers or {}
+              data = json.dumps(body).encode() if body is not None else None
+              if data is not None:
+                  hdrs["Content-Type"] = "application/json"
+              r = urllib.request.Request(f"http://127.0.0.1:8000{path}", data=data, headers=hdrs, method=method)
+              with urllib.request.urlopen(r, timeout=5) as resp:
+                  return resp.status, dict(resp.headers), json.loads(resp.read().decode())
+
+          status, _, health = req("GET", "/api/v1/health")
+          assert status == 200
+          redis_dep = next(d for d in health["dependencies"] if d["name"] == "redis")
+          assert redis_dep["status"] == "healthy", health
+
+          tenant_headers = {"X-Tenant-ID": "tienda-ci-01"}
+          status, _, order = req("POST", "/api/v1/orders", {
+              "recipient_name": "CI Test",
+              "recipient_phone": "3105551234",
+              "street": "Calle 5 # 10-20",
+              "city": "Cali",
+              "package_description": "Paquete CI Docker",
+              "weight_kg": 1.0,
+          }, headers=tenant_headers)
+          assert status == 201
+          code = order["tracking_code"]
+
+          _, h1, d1 = req("GET", f"/api/v1/public/track/{code}")
+          assert h1.get("X-Cache") == "MISS" and d1["status"] == "CREATED"
+
+          _, h2, d2 = req("GET", f"/api/v1/public/track/{code}")
+          assert h2.get("X-Cache") == "HIT" and d2["status"] == "CREATED"
+
+          req("PATCH", f"/api/v1/orders/{order['id']}/status", {"status": "IN_TRANSIT"}, headers=tenant_headers)
+          _, h3, d3 = req("GET", f"/api/v1/public/track/{code}")
+          assert h3.get("X-Cache") == "MISS" and d3["status"] == "IN_TRANSIT"
+          print("Live Docker API + Redis Cache-Aside integration PASSED!")
+          PY

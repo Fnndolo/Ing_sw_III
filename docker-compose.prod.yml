@@ -9,6 +9,7 @@ services:
     volumes:
       - oracle_prod_data:/opt/oracle/oradata
       - ./baseDatos/init:/opt/oracle/scripts/startup:ro
+      - ./baseDatos/migrations:/opt/oracle/migrations:ro
       - oracle_backups:/opt/oracle/backups
     networks:
       - internal-net
@@ -31,10 +32,14 @@ services:
     restart: unless-stopped
     environment:
       APP_ENV: production
+      STORAGE_BACKEND: oracle
       UVICORN_WORKERS: ${UVICORN_WORKERS:-4}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in production .env}
       ORACLE_HOST: oracle-xe
       ORACLE_PORT: 1521
+      ORACLE_SERVICE_NAME: XEPDB1
+      ORACLE_USER: ${ORACLE_USER:-dropflow}
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:?ORACLE_PASSWORD must be set in production .env}
       REDIS_HOST: redis
       REDIS_PORT: 6379
     depends_on:

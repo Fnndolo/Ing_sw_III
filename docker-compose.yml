@@ -11,6 +11,7 @@ services:
     volumes:
       - oracle_data:/opt/oracle/oradata
       - ./baseDatos/init:/opt/oracle/scripts/startup:ro
+      - ./baseDatos/migrations:/opt/oracle/migrations:ro
     healthcheck:
       test: ["CMD-SHELL", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s system/${ORACLE_PWD:-DropFlowLocal2026!}@//localhost:1521/XEPDB1 | grep -q 1"]
       interval: 20s
@@ -45,8 +46,12 @@ services:
       - .env.example
     environment:
       APP_ENV: development
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-oracle}
       ORACLE_HOST: oracle-xe
       ORACLE_PORT: 1521
+      ORACLE_SERVICE_NAME: XEPDB1
+      ORACLE_USER: ${ORACLE_USER:-dropflow}
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:-DropFlowLocal2026!}
       REDIS_HOST: redis
       REDIS_PORT: 6379
     ports:
