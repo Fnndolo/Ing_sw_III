@@ -31,6 +31,8 @@ const INITIAL_FORM = {
 export function OrdersDashboard() {
   const [tenantId, setTenantId] = useState('tienda-cali-01');
   const [orders, setOrders] = useState<Order[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | OrderStatus>('ALL');
   const [form, setForm] = useState(INITIAL_FORM);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -103,6 +105,62 @@ export function OrdersDashboard() {
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'No se pudo generar el código OTP.');
     }
+  }
+
+  const filteredOrders = orders.filter((order) => {
+    const matchesStatus = statusFilter === 'ALL' || order.status === statusFilter;
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return matchesStatus;
+    return (
+      matchesStatus &&
+      (order.tracking_code.toLowerCase().includes(q) ||
+        order.recipient_name.toLowerCase().includes(q) ||
+        order.street.toLowerCase().includes(q) ||
+        order.city.toLowerCase().includes(q))
+    );
+  });
+
+  function handleExportCsv() {
+    const csvCell = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const headers = [
+      'Guia',
+      'Tenant',
+      'Estado',
+      'Destinatario',
+      'Telefono',
+      'Direccion',
+      'Barrio',
+      'Ciudad',
+      'Paquete',
+      'Peso_kg',
+      'Creado',
+    ];
+    const rows = filteredOrders.map((o) =>
+      [
+        o.tracking_code,
+        o.tenant_id,
+        o.status,
+        o.recipient_name,
+        o.recipient_phone,
+        o.street,
+        o.neighborhood,
+        o.city,
+        o.package_description,
+        o.weight_kg,
+        o.created_at,
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+    const csvContent = `\uFEFF${headers.join(',')}\n${rows.join('\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `dropflow-pedidos-${tenantId}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setFeedback(`Exportados ${filteredOrders.length} pedidos a dropflow-pedidos-${tenantId}.csv.`);
   }
 
   return (
@@ -205,6 +263,37 @@ export function OrdersDashboard() {
         </div>
       </form>
 
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+        <div className="flex flex-1 flex-wrap gap-2">
+          <input
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Buscar por guía (DF-...), destinatario o dirección..."
+            className="min-w-[240px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | OrderStatus)}
+            aria-label="Filtrar por estado"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200"
+          >
+            <option value="ALL">Todos los estados</option>
+            <option value="CREATED">CREATED</option>
+            <option value="IN_TRANSIT">IN_TRANSIT</option>
+            <option value="DELIVERED">DELIVERED</option>
+            <option value="CANCELLED">CANCELLED</option>
+          </select>
+        </div>
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          disabled={filteredOrders.length === 0}
+          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Exportar Excel (CSV)
+        </button>
+      </div>
+
       <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/50">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
@@ -223,14 +312,14 @@ export function OrdersDashboard() {
                   Cargando pedidos...
                 </td>
               </tr>
-            ) : orders.length === 0 ? (
+            ) : filteredOrders.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
-                  No hay pedidos registrados para este comercio.
+                  No se encontraron pedidos con los criterios actuales.
                 </td>
               </tr>
             ) : (
-              orders.map((order) => (
+              filteredOrders.map((order) => (
                 <tr key={order.id} className="hover:bg-slate-800/30">
                   <td className="px-4 py-3 font-mono font-semibold text-cyan-300">
                     {order.tracking_code}
