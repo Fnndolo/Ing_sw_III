@@ -4,11 +4,12 @@ They run without an Oracle container (SQLite + test doubles) so CI stays fast; t
 VPD/RLS behaviour is validated against the Docker stack (see docs/oracle-integration.md).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import TIMESTAMP, DateTime, create_engine, event, text
+from sqlalchemy.dialects import oracle
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
@@ -17,17 +18,19 @@ import app.main as main_module
 from app.adapters.persistence.in_memory_order_repository import InMemoryOrderRepository
 from app.adapters.persistence.oracle_engine import (
     CLEAR_SESSION_CONTEXT_SQL,
+    SET_UTC_SESSION_SQL,
     build_oracle_url,
     clear_session_context,
     create_oracle_engine,
+    set_utc_session,
 )
 from app.adapters.persistence.oracle_order_repository import (
     SQLAlchemyOrderRepository,
     is_unknown_tenant_violation,
 )
-from app.adapters.persistence.sqlalchemy_models import OrderRecord
+from app.adapters.persistence.sqlalchemy_models import Base, OrderEventRecord, OrderRecord
 from app.config import Settings
-from app.domain.entities.order import Address, Order, Recipient
+from app.domain.entities.order import Address, Order, OrderEventType, OrderStatus, Recipient
 from app.domain.exceptions import UnknownTenantError
 from app.domain.value_objects.tenant_id import TenantId
 from app.main import build_order_repository, create_app
@@ -257,5 +260,77 @@ def test_create_oracle_engine_uses_thin_driver_pool_and_checkin_hook() -> None:
         assert engine.dialect.driver == "oracledb"
         assert engine.pool.size() == 3  # type: ignore[attr-defined]
         assert event.contains(engine, "checkin", clear_session_context)
+        assert event.contains(engine, "connect", set_utc_session)
     finally:
         engine.dispose()
+
+
+def test_connect_hook_pins_the_oracle_session_to_utc() -> None:
+    cursor = _FakeCursor()
+    set_utc_session(_FakeConnection(cursor), None)
+    assert cursor.executed == [SET_UTC_SESSION_SQL]
+    assert cursor.closed
+
+
+def test_timestamps_bind_as_oracle_timestamp_never_as_date() -> None:
+    """Oracle DATE drops fractional seconds; every datetime column must map to TIMESTAMP."""
+    dialect = oracle.dialect()
+    datetime_columns = [
+        column
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+        if isinstance(column.type, DateTime)
+    ]
+    assert datetime_columns
+    for column in datetime_columns:
+        assert isinstance(column.type, TIMESTAMP), column
+        assert not isinstance(column.type.dialect_impl(dialect), oracle.DATE), column
+
+
+def test_timeline_keeps_microseconds_and_breaks_same_instant_ties_by_lifecycle() -> None:
+    repo = SQLAlchemyOrderRepository(_sqlite_engine())
+    repo.create_tables()
+    order = repo.save(_new_order("tienda-cali-01"))
+    order.assign_courier("courier-1", "Carlos Ríos")
+    order.transition_to(OrderStatus.IN_TRANSIT)
+    stored = repo.update(order)
+    times = [event.occurred_at for event in stored.events]
+    assert times == sorted(times) and len(set(times)) == len(times)
+
+    # Legacy rows truncated to whole seconds: ids sort opposite to the lifecycle.
+    instant = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
+    with repo._session_factory() as session:
+        session.query(OrderEventRecord).delete()
+        for event_id, event_type in (
+            ("a-in-transit", OrderEventType.IN_TRANSIT),
+            ("b-assigned", OrderEventType.ASSIGNED),
+            ("c-created", OrderEventType.CREATED),
+        ):
+            session.add(
+                OrderEventRecord(
+                    id=event_id,
+                    order_id=order.id,
+                    tenant_id="tienda-cali-01",
+                    event_type=event_type.value,
+                    occurred_at=instant,
+                )
+            )
+        session.add(
+            OrderEventRecord(
+                id="0-delivered",
+                order_id=order.id,
+                tenant_id="tienda-cali-01",
+                event_type=OrderEventType.DELIVERED.value,
+                occurred_at=instant + timedelta(seconds=1),
+            )
+        )
+        session.commit()
+
+    reloaded = repo.get_by_id(TenantId("tienda-cali-01"), order.id)
+    assert reloaded is not None
+    assert [event.event_type for event in reloaded.events] == [
+        OrderEventType.CREATED,
+        OrderEventType.ASSIGNED,
+        OrderEventType.IN_TRANSIT,
+        OrderEventType.DELIVERED,
+    ]

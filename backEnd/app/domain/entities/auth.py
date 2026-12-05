@@ -20,9 +20,11 @@ class AuthContext:
     subject: str
     tenant_id: TenantId
     role: UserRole
+    display_name: str = ""
 
     def __post_init__(self) -> None:
         cleaned = self.subject.strip()
         if not cleaned:
             raise ValueError("AuthContext subject must not be empty.")
         object.__setattr__(self, "subject", cleaned)
+        object.__setattr__(self, "display_name", self.display_name.strip())

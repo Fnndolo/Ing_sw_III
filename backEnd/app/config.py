@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     oracle_pool_size: int = 10
     oracle_max_overflow: int = 20
 
+    # Seed demo tenants, users and ~90 orders into the in-memory backend at startup.
+    # None = only when app_env == "development" (never in tests). Oracle uses
+    # baseDatos/seeds/dev_users.sql + scripts/seed_demo.py instead.
+    seed_demo_data: bool | None = None
+    # Calendar days of the dashboard (Colombia: UTC-5, no daylight saving time).
+    business_utc_offset_hours: int = -5
+
     redis_host: str = "redis"
     redis_port: int = 6379
     redis_db: int = 0
@@ -44,6 +51,16 @@ class Settings(BaseSettings):
     public_tracking_base_url: str = "http://localhost:5173"
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
+
+    @property
+    def should_seed_demo_data(self) -> bool:
+        if self.seed_demo_data is None:
+            return self.app_env.strip().lower() == "development"
+        return self.seed_demo_data
 
     @property
     def cors_origin_list(self) -> list[str]:

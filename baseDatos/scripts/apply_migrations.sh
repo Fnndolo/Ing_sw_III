@@ -22,7 +22,11 @@ dropflow_apply_migrations() {
         "migrations/003_delivery_proofs.sql"
         "migrations/004_public_tracking_vpd.sql"
         "seeds/dev_tenants.sql"
+        "migrations/005_users_events_assignment.sql"
+        "seeds/dev_users.sql"
     )
+    # NOTE: the oracle-xe healthcheck in docker-compose.yml waits for the LAST script of
+    # this list; update it when you append a new one.
     local script name applied
 
     echo "[dropflow-migrations] Ensuring application user and migration history table..."

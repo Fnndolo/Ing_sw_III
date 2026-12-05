@@ -29,6 +29,7 @@ class JWTTokenService:
             "sub": context.subject,
             "tenant_id": str(context.tenant_id),
             "role": context.role.value,
+            "name": context.display_name,
             "iat": now,
             "exp": now + timedelta(minutes=self._expire_minutes),
         }
@@ -46,6 +47,7 @@ class JWTTokenService:
                 subject=str(decoded["sub"]),
                 tenant_id=TenantId(str(decoded["tenant_id"])),
                 role=UserRole(str(decoded["role"])),
+                display_name=str(decoded.get("name") or ""),
             )
         except (PyJWTError, KeyError, ValueError) as exc:
             raise InvalidTokenError("Invalid or tampered authentication token.") from exc

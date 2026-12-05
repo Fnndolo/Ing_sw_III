@@ -87,3 +87,21 @@ def test_waybill_generates_dynamic_qr_pointing_to_public_tracking() -> None:
     assert svg_res.status_code == 200
     assert svg_res.headers["content-type"].startswith("image/svg+xml")
     assert "<svg" in svg_res.text
+
+
+def test_domain_errors_reach_users_in_spanish() -> None:
+    from app.adapters.api.errors import user_facing_detail
+
+    assert user_facing_detail("Invalid delivery OTP code.") == (
+        "El código OTP no es correcto. Verifícalo con el destinatario."
+    )
+    assert user_facing_detail("Cannot transition order from DELIVERED to CANCELLED.") == (
+        "El pedido está entregado y no puede pasar a cancelado."
+    )
+    assert user_facing_detail("Tracking code 'DF-AAAAAAAA' not found.") == (
+        "No encontramos un envío con esa guía."
+    )
+    # Messages without a translation pass through untouched.
+    assert user_facing_detail("Tenant 'x' is not registered in DropFlow.") == (
+        "Tenant 'x' is not registered in DropFlow."
+    )

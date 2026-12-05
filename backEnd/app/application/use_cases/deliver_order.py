@@ -3,11 +3,18 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.domain.entities.order import Order
-from app.domain.exceptions import InvalidDeliveryProofError, OrderNotFoundError
-from app.domain.value_objects.tenant_id import TenantId
+from app.application.actor import Actor, require_admin
+from app.application.use_cases.manage_orders import claim_if_unassigned, load_order
+from app.application.use_cases.public_tracking import tracking_cache_key
+from app.domain.entities.order import DeliveryMethod, Order
+from app.domain.exceptions import (
+    InvalidDeliveryProofError,
+    OrderNotFoundError,
+    PermissionDeniedError,
+)
 from app.ports.output.cache_port import CachePort
 from app.ports.output.order_repository import OrderRepositoryPort
+from app.ports.output.user_repository import UserRepositoryPort
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +27,7 @@ class IssuedOTPResult:
 
 @dataclass(frozen=True, slots=True)
 class DeliverOrderCommand:
-    tenant_id: str
+    actor: Actor
     order_id: str
     courier_id: str
     signature_data: str | None = None
@@ -28,17 +35,18 @@ class DeliverOrderCommand:
 
 
 class IssueDeliveryOTPUseCase:
-    """Issue a temporary 4-digit delivery verification OTP for an order."""
+    """Issue a temporary 4-digit OTP; the merchant hands it to the recipient."""
 
     def __init__(self, repository: OrderRepositoryPort) -> None:
         self._repository = repository
 
-    def execute(self, tenant_id: str, order_id: str, ttl_minutes: int = 30) -> IssuedOTPResult:
-        order = self._repository.get_by_id(TenantId(tenant_id), order_id)
-        if order is None:
-            raise OrderNotFoundError(f"Order '{order_id}' not found for tenant '{tenant_id}'.")
-
-        otp = order.issue_delivery_otp(ttl_minutes=ttl_minutes)
+    def execute(self, actor: Actor, order_id: str, ttl_minutes: int = 30) -> IssuedOTPResult:
+        if actor.is_courier:
+            raise PermissionDeniedError(
+                "El código OTP lo genera el comercio y lo entrega al destinatario."
+            )
+        order = load_order(self._repository, actor, order_id)
+        otp = order.issue_delivery_otp(ttl_minutes=ttl_minutes, actor=actor.label)
         updated = self._repository.update(order)
         assert updated.otp_expires_at is not None
         return IssuedOTPResult(
@@ -56,21 +64,21 @@ class DeliverOrderUseCase:
         self,
         repository: OrderRepositoryPort,
         cache: CachePort | None = None,
+        users: UserRepositoryPort | None = None,
     ) -> None:
         self._repository = repository
         self._cache = cache
+        self._users = users
 
     def execute(self, cmd: DeliverOrderCommand) -> Order:
-        order = self._repository.get_by_id(TenantId(cmd.tenant_id), cmd.order_id)
-        if order is None:
-            raise OrderNotFoundError(
-                f"Order '{cmd.order_id}' not found for tenant '{cmd.tenant_id}'."
-            )
+        order = load_order(self._repository, cmd.actor, cmd.order_id)
+        claim_if_unassigned(order, cmd.actor, self._users)
+        label = cmd.actor.display_name or cmd.courier_id
 
         if cmd.signature_data is not None:
-            order.complete_delivery_with_signature(cmd.signature_data, cmd.courier_id)
+            order.complete_delivery_with_signature(cmd.signature_data, cmd.courier_id, label)
         elif cmd.otp_code is not None:
-            order.complete_delivery_with_otp(cmd.otp_code, cmd.courier_id)
+            order.complete_delivery_with_otp(cmd.otp_code, cmd.courier_id, actor=label)
         else:
             raise InvalidDeliveryProofError(
                 "Delivery requires either 'signature_data' or 'otp_code'."
@@ -78,5 +86,44 @@ class DeliverOrderUseCase:
 
         updated = self._repository.update(order)
         if self._cache is not None:
-            self._cache.delete(f"track:{updated.tracking_code}")
+            self._cache.delete(tracking_cache_key(str(updated.tracking_code)))
         return updated
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryProofView:
+    method: DeliveryMethod
+    courier_id: str
+    courier_name: str | None
+    verified_at: datetime
+    signature_data: str | None
+
+
+class GetDeliveryProofUseCase:
+    """Return the certified proof (including the signature image) to the merchant."""
+
+    def __init__(
+        self,
+        repository: OrderRepositoryPort,
+        users: UserRepositoryPort | None = None,
+    ) -> None:
+        self._repository = repository
+        self._users = users
+
+    def execute(self, actor: Actor, order_id: str) -> DeliveryProofView:
+        require_admin(actor)
+        order = load_order(self._repository, actor, order_id)
+        proof = order.delivery_proof
+        if proof is None:
+            raise OrderNotFoundError("Este pedido todavía no tiene prueba de entrega.")
+        courier_name = None
+        if self._users is not None:
+            courier = self._users.get_by_id(order.tenant_id, proof.courier_id)
+            courier_name = courier.full_name if courier is not None else None
+        return DeliveryProofView(
+            method=proof.method,
+            courier_id=proof.courier_id,
+            courier_name=courier_name,
+            verified_at=proof.verified_at,
+            signature_data=proof.signature_data,
+        )
