@@ -1,0 +1,6 @@
+# Los scripts que se ejecutan dentro de contenedores Linux deben conservar LF
+# aunque el repositorio se clone en Windows (core.autocrlf=true). Con CRLF,
+# SQL*Plus no reconoce el terminador "/" de los bloques PL/SQL y bash falla.
+*.sql text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
