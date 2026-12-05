@@ -49,6 +49,11 @@ docker compose up --build
 - Redis: `localhost:6379`
 - Oracle XE 21c: `localhost:1521/XEPDB1`
 
+En Docker la API persiste en Oracle (`STORAGE_BACKEND=oracle`). Al arrancar, Oracle XE aplica
+automáticamente las migraciones pendientes y los tenants semilla (la imagen pesa ~15 GB; la
+primera descarga es lenta).
+Detalles, modelo VPD y verificación en vivo: [`docs/oracle-integration.md`](docs/oracle-integration.md).
+
 ### Opción 2: Ejecución local sin Docker
 
 **Backend (Python + uv):**
