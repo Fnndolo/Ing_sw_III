@@ -17,12 +17,13 @@ services:
       - ./baseDatos:/opt/dropflow/baseDatos:ro
       - ./baseDatos/scripts/apply_migrations.sh:/opt/oracle/scripts/startup/01_apply_migrations.sh:ro
     healthcheck:
-      # Healthy only once the migrations finished (the seed is the last one), not just
-      # when the listener opens. The marker is concatenated so error echoes never match it.
+      # Healthy only once the LAST script of baseDatos/scripts/apply_migrations.sh is
+      # recorded, not just when the listener opens. The marker is concatenated so error
+      # echoes never match it.
       test:
         - CMD-SHELL
         - >-
-          echo "SELECT 'DF_' || 'READY' FROM dropflow.tenants WHERE tenant_id = 'smoke-tenant-01';"
+          echo "SELECT 'DF_' || 'READY' FROM dropflow.schema_migrations WHERE script = 'dev_users.sql';"
           | sqlplus -s system/${ORACLE_PWD:-DropFlowLocal2026!}@//localhost:1521/XEPDB1
           | grep -q DF_READY
       interval: 20s
@@ -72,7 +73,7 @@ services:
     volumes:
       - ./backEnd/app:/app/app
     command: >
-      sh -c "python scripts/wait_for_db.py && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+      sh -c "python scripts/wait_for_db.py && python scripts/seed_demo.py && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     depends_on:
       redis:
         condition: service_healthy
@@ -94,6 +95,8 @@ services:
     container_name: dropflow-web
     environment:
       VITE_API_BASE_URL: http://localhost:8000
+      # Bind mounts from Windows/macOS hosts do not emit file events: poll so edits hot-reload.
+      VITE_USE_POLLING: "true"
     ports:
       - "5173:5173"
     volumes:
