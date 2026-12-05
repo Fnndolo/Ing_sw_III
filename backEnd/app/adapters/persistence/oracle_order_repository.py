@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import Engine, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.adapters.persistence.sqlalchemy_models import Base, OrderRecord
@@ -14,13 +15,26 @@ from app.domain.entities.order import (
     OrderStatus,
     Recipient,
 )
+from app.domain.exceptions import UnknownTenantError
 from app.domain.value_objects.otp_code import OTPCode
 from app.domain.value_objects.tenant_id import TenantId
 from app.domain.value_objects.tracking_code import TrackingCode
 
+# ORA-02291: integrity constraint violated - parent key not found (fk_orders_tenant).
+_ORACLE_PARENT_KEY_NOT_FOUND = "ORA-02291"
+_SET_TENANT_SQL = text("BEGIN dropflow.dropflow_tenant_ctx.set_tenant(:tenant_id); END;")
+_SET_PUBLIC_TRACKING_SQL = text(
+    "BEGIN dropflow.dropflow_tenant_ctx.set_public_tracking(:tracking_code); END;"
+)
+
 
 def _ensure_utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def is_unknown_tenant_violation(exc: IntegrityError) -> bool:
+    """True when Oracle rejected an order because its tenant is not in dropflow.tenants."""
+    return _ORACLE_PARENT_KEY_NOT_FOUND in str(exc.orig)
 
 
 class SQLAlchemyOrderRepository:
@@ -37,10 +51,12 @@ class SQLAlchemyOrderRepository:
     def _apply_tenant_context(self, session: Session, tenant_id: TenantId) -> None:
         """Bind Oracle SYS_CONTEXT for Row-Level Security when connected to Oracle."""
         if self._engine.dialect.name == "oracle":
-            session.execute(
-                text("BEGIN dropflow.dropflow_tenant_ctx.set_tenant(:tenant_id); END;"),
-                {"tenant_id": str(tenant_id)},
-            )
+            session.execute(_SET_TENANT_SQL, {"tenant_id": str(tenant_id)})
+
+    def _apply_public_tracking_context(self, session: Session, tracking_code: TrackingCode) -> None:
+        """Let VPD expose exactly one row (by tracking code) to the unauthenticated lookup."""
+        if self._engine.dialect.name == "oracle":
+            session.execute(_SET_PUBLIC_TRACKING_SQL, {"tracking_code": str(tracking_code)})
 
     @staticmethod
     def _to_domain(record: OrderRecord) -> Order:
@@ -63,11 +79,12 @@ class SQLAlchemyOrderRepository:
                 phone=record.recipient_phone,
                 email=record.recipient_email,
             ),
+            # Oracle stores '' as NULL, so optional text columns come back as None.
             address=Address(
                 street=record.street,
                 city=record.city,
-                neighborhood=record.neighborhood,
-                reference=record.reference,
+                neighborhood=record.neighborhood or "",
+                reference=record.reference or "",
             ),
             package_description=record.package_description,
             weight_kg=record.weight_kg,
@@ -107,7 +124,15 @@ class SQLAlchemyOrderRepository:
                 delivered_at=order.delivery_proof.verified_at if order.delivery_proof else None,
             )
             session.add(record)
-            session.commit()
+            try:
+                session.commit()
+            except IntegrityError as exc:
+                session.rollback()
+                if is_unknown_tenant_violation(exc):
+                    raise UnknownTenantError(
+                        f"Tenant '{order.tenant_id}' is not registered in DropFlow."
+                    ) from exc
+                raise
             return self._to_domain(record)
 
     def update(self, order: Order) -> Order:
@@ -144,6 +169,7 @@ class SQLAlchemyOrderRepository:
 
     def get_by_tracking_code(self, tracking_code: TrackingCode) -> Order | None:
         with self._session_factory() as session:
+            self._apply_public_tracking_context(session, tracking_code)
             stmt = select(OrderRecord).where(OrderRecord.tracking_code == str(tracking_code))
             record = session.scalar(stmt)
             return self._to_domain(record) if record is not None else None

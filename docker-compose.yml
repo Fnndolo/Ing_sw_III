@@ -10,13 +10,26 @@ services:
       - "5500:5500"
     volumes:
       - oracle_data:/opt/oracle/oradata
-      - ./baseDatos/init:/opt/oracle/scripts/startup:ro
+      # This image ships a prebuilt database, so /opt/oracle/scripts/setup never runs.
+      # The startup hook below runs on every start and applies each pending migration once
+      # (history in DROPFLOW.SCHEMA_MIGRATIONS). 002_performance_indexes.sql is applied
+      # manually after the EXPLAIN PLAN baseline (US-09). Reset everything: docker compose down -v
+      - ./baseDatos:/opt/dropflow/baseDatos:ro
+      - ./baseDatos/scripts/apply_migrations.sh:/opt/oracle/scripts/startup/01_apply_migrations.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s system/${ORACLE_PWD:-DropFlowLocal2026!}@//localhost:1521/XEPDB1 | grep -q 1"]
+      # Healthy only once the migrations finished (the seed is the last one), not just
+      # when the listener opens. The marker is concatenated so error echoes never match it.
+      test:
+        - CMD-SHELL
+        - >-
+          echo "SELECT 'DF_' || 'READY' FROM dropflow.tenants WHERE tenant_id = 'smoke-tenant-01';"
+          | sqlplus -s system/${ORACLE_PWD:-DropFlowLocal2026!}@//localhost:1521/XEPDB1
+          | grep -q DF_READY
       interval: 20s
-      timeout: 10s
-      retries: 15
-      start_period: 90s
+      timeout: 15s
+      retries: 10
+      start_period: 900s
+      start_interval: 10s
     networks:
       - dropflow-net
 
@@ -45,8 +58,13 @@ services:
       - .env.example
     environment:
       APP_ENV: development
+      STORAGE_BACKEND: oracle
       ORACLE_HOST: oracle-xe
       ORACLE_PORT: 1521
+      ORACLE_SERVICE_NAME: XEPDB1
+      ORACLE_USER: dropflow
+      # Dev-only credential; must match baseDatos/init/01_init_dropflow.sql.
+      ORACLE_PASSWORD: DropFlowLocal2026!
       REDIS_HOST: redis
       REDIS_PORT: 6379
     ports:

@@ -13,7 +13,7 @@ RUN pip install --upgrade pip && pip install uv
 COPY pyproject.toml ./
 RUN uv venv /opt/venv && \
     . /opt/venv/bin/activate && \
-    uv pip install --no-cache .
+    uv pip install --no-cache ".[oracle]"
 
 FROM python:3.11-slim AS runtime
 

@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,9 +25,17 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60
 
+    # "memory" keeps unit/BDD tests and CI fast without containers;
+    # "oracle" persists orders in Oracle 21c XE (Docker stack).
+    storage_backend: Literal["memory", "oracle"] = "memory"
+
     oracle_host: str = "oracle-xe"
     oracle_port: int = 1521
     oracle_service_name: str = "XEPDB1"
+    oracle_user: str = "dropflow"
+    oracle_password: str = ""
+    oracle_pool_size: int = 10
+    oracle_max_overflow: int = 20
 
     redis_host: str = "redis"
     redis_port: int = 6379

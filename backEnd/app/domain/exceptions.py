@@ -17,6 +17,10 @@ class TenantAccessDeniedError(DomainError):
     """Raised when a cross-tenant operation is attempted."""
 
 
+class UnknownTenantError(DomainError):
+    """Raised when persisting data for a tenant that is not registered in the platform."""
+
+
 class InvalidTokenError(DomainError):
     """Raised when a JWT token is malformed, expired, or cryptographically tampered."""
 

@@ -26,6 +26,7 @@ from app.domain.exceptions import (
     InvalidStateTransitionError,
     OrderNotFoundError,
     OTPExpiredError,
+    UnknownTenantError,
 )
 from app.ports.output.token_service import TokenServicePort
 
@@ -177,6 +178,8 @@ def build_orders_router(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
+        except UnknownTenantError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
         return OrderResponse.from_domain(order)
 
     @router.get(
