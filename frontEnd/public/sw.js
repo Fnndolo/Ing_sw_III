@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dropflow-pwa-v1';
+const CACHE_NAME = 'dropflow-pwa-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

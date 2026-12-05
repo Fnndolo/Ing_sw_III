@@ -1,12 +1,14 @@
 {
-  "name": "DropFlow — App de Reparto y Envíos",
+  "name": "DropFlow — Repartidores",
   "short_name": "DropFlow",
-  "description": "Plataforma SaaS multitenant de última milla con escáner QR, firma digital y OTP.",
-  "start_url": "/",
+  "description": "App de reparto de DropFlow: ruta del día, escáner QR de guías y prueba de entrega con firma u OTP.",
+  "start_url": "/repartidor",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#06b6d4",
+  "background_color": "#f6f7f9",
+  "theme_color": "#4338ca",
   "orientation": "portrait",
+  "lang": "es-CO",
   "icons": [
     {
       "src": "/icon.svg",
